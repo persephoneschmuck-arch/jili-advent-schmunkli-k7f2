@@ -360,6 +360,72 @@
       25% { transform: translateX(-4px); }
       75% { transform: translateX(4px); }
     }
+
+    .pass-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(11, 18, 32, 0.72);
+    }
+    .pass-overlay.show { display: flex; }
+    .pass-card {
+      width: 100%;
+      max-width: 320px;
+      padding: 22px 20px 18px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, var(--night-lift) 0%, var(--night-mid) 100%);
+      box-shadow: 0 0 0 1px var(--gold-deep), 0 16px 40px rgba(0,0,0,0.45);
+      text-align: center;
+    }
+    .pass-card h2 {
+      margin: 0 0 6px;
+      color: var(--gold-light);
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .pass-card .hint {
+      margin: 0 0 14px;
+      color: var(--cream-muted);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .pass-card input {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--gold-deep);
+      background: rgba(11, 18, 32, 0.65);
+      color: var(--cream);
+      font: inherit;
+      font-size: 16px;
+      letter-spacing: 0.18em;
+      text-align: center;
+      outline: none;
+    }
+    .pass-card input:focus {
+      box-shadow: 0 0 0 2px rgba(232, 200, 122, 0.35);
+    }
+    .pass-err {
+      margin: 10px 0 0;
+      color: var(--gold-light);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .pass-actions {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+    }
     @media (prefers-reduced-motion: reduce) {
       .flake, .star, .front.today { animation: none; }
       .flip.anim { transition: none; }
@@ -368,9 +434,22 @@
 </head>
 <body>
   <div class="wrap" id="app"></div>
+  <div class="pass-overlay" id="passGate" hidden>
+    <div class="pass-card" role="dialog" aria-modal="true" aria-labelledby="passTitle">
+      <h2 id="passTitle">Passwort für die Vorschau</h2>
+      <p class="hint">Damit die Türchen für Jili eine Überraschung bleiben.</p>
+      <input id="passInput" type="password" inputmode="numeric" autocomplete="off" aria-label="Passwort für die Vorschau" />
+      <p class="pass-err" id="passErr" hidden></p>
+      <div class="pass-actions">
+        <button type="button" class="btn ghost" id="passCancel">Abbrechen</button>
+        <button type="button" class="btn on" id="passSubmit">Öffnen</button>
+      </div>
+    </div>
+  </div>
   <script>
     const YEAR = 2026;
     const STORAGE_KEY = "jili-adventskalender-2026-opened";
+    const PREVIEW_HASH = "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4";
     const DOOR_ORDER = [17,3,21,8,12,1,24,15,6,19,4,22,10,14,7,2,23,9,18,5,16,11,20,13];
     const DOORS = [
       {day:1, emoji:"💆", img:"img/door-01.jpg", music:{title:"Relaxing Massage & Spa Music – Center of Attention", href:"https://open.spotify.com/playlist/0TlJDFFTclImONt1ALNZfy"}, title:"Eine Massage von Fabi", description:"Lehn dich zurück, meine Schmunklerin, mach die Augen zu und lass einfach los. Heute Abend gehören meine Hände nur dir – langsam, warm und ganz bei dir.", note:"Gutschein für eine Massage von Fabi. Einlösbar, wenn du bereit bist, einfach nur zu genießen, Mausi."},
@@ -480,16 +559,73 @@
       });
     }
 
-    function togglePreview() {
-      if (state.preview) state.sessionOpened = [];
-      state.preview = !state.preview;
+    async function sha256Hex(text) {
+      const data = new TextEncoder().encode(text);
+      const buf = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+    function openPassPrompt() {
+      const gate = document.getElementById("passGate");
+      const err = document.getElementById("passErr");
+      const input = document.getElementById("passInput");
+      err.hidden = true;
+      err.textContent = "";
+      input.value = "";
+      gate.hidden = false;
+      gate.classList.add("show");
+      requestAnimationFrame(() => input.focus());
+    }
+    function closePassPrompt() {
+      const gate = document.getElementById("passGate");
+      const err = document.getElementById("passErr");
+      const input = document.getElementById("passInput");
+      gate.hidden = true;
+      gate.classList.remove("show");
+      err.hidden = true;
+      err.textContent = "";
+      input.value = "";
+    }
+    function enablePreview() {
+      state.preview = true;
       render();
-      if (state.preview) {
-        requestAnimationFrame(() => {
-          const el = document.getElementById("overview");
-          if (el) el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
-        });
+      requestAnimationFrame(() => {
+        const el = document.getElementById("overview");
+        if (el) el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+      });
+    }
+    async function submitPreviewPass() {
+      const input = document.getElementById("passInput");
+      const err = document.getElementById("passErr");
+      const btn = document.getElementById("passSubmit");
+      if (btn.dataset.busy === "1") return;
+      btn.dataset.busy = "1";
+      err.hidden = true;
+      try {
+        const hex = await sha256Hex(String(input.value).trim());
+        if (hex === PREVIEW_HASH) {
+          closePassPrompt();
+          enablePreview();
+        } else {
+          err.textContent = "Das war nicht das richtige Passwort. Versuch's noch einmal.";
+          err.hidden = false;
+          input.value = "";
+          input.focus();
+        }
+      } catch {
+        err.textContent = "Das hat gerade nicht geklappt. Versuch's noch einmal.";
+        err.hidden = false;
+      } finally {
+        btn.dataset.busy = "0";
       }
+    }
+    function togglePreview() {
+      if (state.preview) {
+        state.sessionOpened = [];
+        state.preview = false;
+        render();
+        return;
+      }
+      openPassPrompt();
     }
     function resetOpens() {
       state.opened = [];
@@ -625,8 +761,19 @@
       });
     }
 
+    document.getElementById("passCancel").onclick = closePassPrompt;
+    document.getElementById("passSubmit").onclick = () => { void submitPreviewPass(); };
+    document.getElementById("passInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); void submitPreviewPass(); }
+    });
+    document.getElementById("passGate").addEventListener("click", (e) => {
+      if (e.target === e.currentTarget) closePassPrompt();
+    });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.active) { state.active = null; render(); }
+      if (e.key !== "Escape") return;
+      const gate = document.getElementById("passGate");
+      if (gate && !gate.hidden) { closePassPrompt(); return; }
+      if (state.active) { state.active = null; render(); }
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") { state.now = new Date(); render(); }
